@@ -1,4 +1,6 @@
 # Blurt
+![blurticon](./blurt.png)
+
 Completely free and open source private, local text to speech. No morepaying for Speechify, Grammarly, whatever!
 
 One line of code. That's it.
