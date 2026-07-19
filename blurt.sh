@@ -103,12 +103,13 @@ fetch "$VOICES_URL" "$MODELS/voices-v1.0.bin"   20000000 "voices (voices-v1.0.bi
 # ----- 4. The Blurt app (GUI) ----------------------------------------------
 step "Installing the Blurt app"
 cat > "$APP_HOME/blurt_app.py" <<'PYEOF'
-"""Blurt — paste text, hear it. Local Kokoro TTS with a sleek little GUI."""
+"""Blurt — paste text, hear it. Local Kokoro TTS in a calm, minimal GUI."""
 import os
 import queue
 import re
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import filedialog
 
 import customtkinter as ctk
@@ -134,15 +135,34 @@ VOICES = {
     "Fable · UK male": "bm_fable",
 }
 
-BG      = "#0b0d12"
-CARD    = "#141824"
-CARD_HI = "#1b2130"
-ACCENT  = "#7c5cff"
-ACCENT2 = "#9678ff"
-TEXT    = "#e9ebf4"
-MUTED   = "#8a91a8"
-DANGER  = "#3a2430"
-DANGER2 = "#57303f"
+# ---- palette: paper background, white cards, mint accent -------------------
+BG          = "#F7F8F7"   # main window — soft paper
+CARD        = "#FFFFFF"
+PANEL       = "#FBFBFA"
+BORDER      = "#E7EBE8"
+ACCENT      = "#5BC89A"
+ACCENT_HOV  = "#69D7A7"
+ACCENT_PRS  = "#46B988"
+TEXT        = "#1E2328"
+MUTED       = "#6F7B75"
+PLACEHOLDER = "#9DA7A2"
+SUCCESS     = "#44B67A"
+TRACK       = "#DFE5E2"
+MINT_TINT   = "#EAF7F1"   # light mint fill (pills, secondary hover)
+STOP_BG     = "#FFF1EF"
+STOP_BORDER = "#FFD5CF"
+STOP_TEXT   = "#D45A48"
+
+# status pill styles: kind -> (pill bg, dot color, text color)
+STATUS_STYLES = {
+    "ok":    (MINT_TINT, SUCCESS, "#1E7A4F"),
+    "busy":  ("#EFF3F1", ACCENT, MUTED),
+    "warn":  ("#FDF6E7", "#E0A93E", "#8A6A1F"),
+    "err":   (STOP_BG, STOP_TEXT, STOP_TEXT),
+    "muted": ("#F1F3F1", PLACEHOLDER, MUTED),
+}
+
+PLACEHOLDER_TEXT = "Paste text here...\n\nSupports markdown, articles, emails..."
 
 CHUNK_TARGET = 350  # chars per synthesis chunk — small enough to start fast
 
@@ -263,14 +283,21 @@ class BlurtApp(ctk.CTk):
     def __init__(self):
         super().__init__(fg_color=BG)
         self.title("Blurt")
-        self.geometry("780x660")
-        self.minsize(600, 500)
+        self.geometry("840x820")
+        self.minsize(700, 660)
 
         self.kokoro = None
         self.generation = 0          # bumped to cancel in-flight speech
         self.player = AudioPlayer()
         self._scrubbing = False
         self._announced_done = True
+
+        # prefer the system UI font; fall back gracefully
+        available = set(tkfont.families())
+        self.font_family = next(
+            (f for f in ("SF Pro Display", "SF Pro Text", "Inter",
+                         "Helvetica Neue") if f in available),
+            "Helvetica Neue")
 
         self._build_ui()
         self._bind_keys()
@@ -280,13 +307,22 @@ class BlurtApp(ctk.CTk):
         self._progress_q = queue.Queue()   # floats 0..1, or None to hide the bar
         self.after(80, self._poll_status)
         self.after(100, self._poll_transport)
+        self.after(300, self._poll_counter)
         threading.Thread(target=self._load_model, daemon=True).start()
 
+    def font(self, size, bold=False):
+        return ctk.CTkFont(family=self.font_family, size=size,
+                           weight="bold" if bold else "normal")
+
+    # ---------- polls (main thread only) ----------
     def _poll_status(self):
         try:
             while True:
-                text, color = self._status_q.get_nowait()
-                self.status.configure(text=text, text_color=color)
+                text, kind = self._status_q.get_nowait()
+                bg, dot, fg = STATUS_STYLES.get(kind, STATUS_STYLES["muted"])
+                self.status_pill.configure(fg_color=bg)
+                self.status_dot.configure(text_color=dot, fg_color=bg)
+                self.status_text.configure(text=text, text_color=fg, fg_color=bg)
         except queue.Empty:
             pass
         try:
@@ -311,128 +347,170 @@ class BlurtApp(ctk.CTk):
         self.play_btn.configure(text="⏸" if playing else "⏵")
         if p.is_finished() and not self._announced_done:
             self._announced_done = True
-            self.set_status("ready", "#7ee0a3")
+            self.set_status("Ready", "ok")
         self.after(100, self._poll_transport)
 
+    def _poll_counter(self):
+        n = 0 if self._placeholder else len(
+            self.textbox.get("1.0", "end-1c"))
+        self.char_counter.configure(
+            text=f"{n:,} characters" if n else "")
+        self.after(300, self._poll_counter)
+
     # ---------- UI ----------
+    def _card(self, parent, **kwargs):
+        return ctk.CTkFrame(parent, fg_color=CARD, corner_radius=22,
+                            border_width=1, border_color=BORDER, **kwargs)
+
+    def _secondary_btn(self, parent, text, command, width=110, height=44):
+        return ctk.CTkButton(
+            parent, text=text, width=width, height=height, corner_radius=18,
+            fg_color=CARD, hover_color=MINT_TINT, text_color=TEXT,
+            border_width=1, border_color=BORDER,
+            font=self.font(13), command=command)
+
     def _build_ui(self):
         self.grid_columnconfigure(0, weight=1)
         self.grid_rowconfigure(1, weight=1)
 
+        # ---- header: logo left, status pill right ----
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, sticky="ew", padx=28, pady=(22, 10))
+        header.grid(row=0, column=0, sticky="ew", padx=32, pady=(26, 16))
         ctk.CTkLabel(header, text="Blurt", text_color=TEXT,
-                     font=ctk.CTkFont(size=30, weight="bold")).pack(side="left")
-        ctk.CTkLabel(header, text="  paste it · hear it", text_color=MUTED,
-                     font=ctk.CTkFont(size=14)).pack(side="left", pady=(9, 0))
-        self.status = ctk.CTkLabel(header, text="warming up…", text_color=MUTED,
-                                   font=ctk.CTkFont(size=13))
-        self.status.pack(side="right", pady=(9, 0))
+                     font=self.font(26, bold=True)).pack(side="left")
+        ctk.CTkLabel(header, text="   paste it · hear it", text_color=PLACEHOLDER,
+                     font=self.font(13)).pack(side="left", pady=(6, 0))
 
+        self.status_pill = ctk.CTkFrame(header, fg_color="#F1F3F1",
+                                        corner_radius=14, height=28)
+        self.status_pill.pack(side="right", pady=(2, 0))
+        self.status_dot = ctk.CTkLabel(self.status_pill, text="●", width=10,
+                                       text_color=PLACEHOLDER,
+                                       fg_color="#F1F3F1", font=self.font(9))
+        self.status_dot.pack(side="left", padx=(12, 5), pady=4)
+        self.status_text = ctk.CTkLabel(self.status_pill, text="Warming up…",
+                                        text_color=MUTED, fg_color="#F1F3F1",
+                                        font=self.font(12))
+        self.status_text.pack(side="left", padx=(0, 13), pady=4)
+
+        # ---- text card ----
+        text_card = self._card(self)
+        text_card.grid(row=1, column=0, sticky="nsew", padx=32, pady=(0, 20))
+        text_card.grid_columnconfigure(0, weight=1)
+        text_card.grid_rowconfigure(0, weight=1)
         self.textbox = ctk.CTkTextbox(
-            self, fg_color=CARD, text_color=TEXT, corner_radius=16,
-            border_width=1, border_color=CARD_HI, wrap="word",
-            font=ctk.CTkFont(size=16), padx=14, pady=12,
-            scrollbar_button_color=CARD_HI, scrollbar_button_hover_color=MUTED)
-        self.textbox.grid(row=1, column=0, sticky="nsew", padx=28, pady=(4, 10))
-        self.textbox.insert("1.0", "Paste or type anything here, then hit Blurt.")
+            text_card, fg_color=CARD, text_color=PLACEHOLDER, corner_radius=20,
+            border_width=0, wrap="word", font=self.font(16),
+            padx=10, pady=8,
+            scrollbar_button_color=TRACK, scrollbar_button_hover_color=PLACEHOLDER)
+        self.textbox.grid(row=0, column=0, sticky="nsew", padx=14, pady=(14, 2))
+        self.textbox.insert("1.0", PLACEHOLDER_TEXT)
         self.textbox.bind("<FocusIn>", self._clear_placeholder)
         self._placeholder = True
+        self.char_counter = ctk.CTkLabel(text_card, text="",
+                                         text_color=PLACEHOLDER,
+                                         font=self.font(11))
+        self.char_counter.grid(row=1, column=0, sticky="e", padx=24, pady=(0, 10))
 
-        # thin bar showing synthesis progress; hidden when idle
+        # ---- playback card ----
+        playback = self._card(self)
+        playback.grid(row=2, column=0, sticky="ew", padx=32, pady=(0, 20))
+        playback.grid_columnconfigure(3, weight=1)
+
+        # thin mint bar showing synthesis progress; hidden when idle
         self.progress = ctk.CTkProgressBar(
-            self, height=4, corner_radius=2, progress_color=ACCENT,
-            fg_color=CARD_HI)
+            playback, height=4, corner_radius=2, progress_color=ACCENT,
+            fg_color=BORDER)
         self.progress.set(0)
-        self.progress.grid(row=2, column=0, sticky="ew", padx=28, pady=(0, 8))
+        self.progress.grid(row=0, column=0, columnspan=5, sticky="ew",
+                           padx=24, pady=(16, 0))
         self.progress.grid_remove()
 
-        transport = ctk.CTkFrame(self, fg_color="transparent")
-        transport.grid(row=3, column=0, sticky="ew", padx=28, pady=(0, 10))
-        transport.grid_columnconfigure(3, weight=1)
-
         self.play_btn = ctk.CTkButton(
-            transport, text="⏵", width=46, height=34, corner_radius=10,
-            fg_color=CARD_HI, hover_color=ACCENT, text_color=TEXT,
-            font=ctk.CTkFont(size=16), command=self.toggle_play)
-        self.play_btn.grid(row=0, column=0)
-        ctk.CTkButton(
-            transport, text="−10s", width=56, height=34, corner_radius=10,
-            fg_color=CARD, hover_color=CARD_HI, text_color=MUTED,
-            font=ctk.CTkFont(size=12),
-            command=lambda: self.player.skip(-10)).grid(row=0, column=1, padx=(8, 4))
-        ctk.CTkButton(
-            transport, text="+10s", width=56, height=34, corner_radius=10,
-            fg_color=CARD, hover_color=CARD_HI, text_color=MUTED,
-            font=ctk.CTkFont(size=12),
-            command=lambda: self.player.skip(10)).grid(row=0, column=2, padx=(0, 12))
+            playback, text="⏵", width=60, height=60, corner_radius=30,
+            fg_color=ACCENT, hover_color=ACCENT_HOV, text_color="#FFFFFF",
+            font=self.font(22), command=self.toggle_play)
+        self.play_btn.grid(row=1, column=0, padx=(24, 14), pady=20)
+
+        self._secondary_btn(playback, "−10s", lambda: self.player.skip(-10),
+                            width=58, height=36).grid(row=1, column=1, padx=(0, 6))
+        self._secondary_btn(playback, "+10s", lambda: self.player.skip(10),
+                            width=58, height=36).grid(row=1, column=2, padx=(0, 16))
+
         self.scrub = ctk.CTkSlider(
-            transport, from_=0, to=1, number_of_steps=1000, height=16,
-            progress_color=ACCENT, button_color=ACCENT2,
-            button_hover_color=ACCENT2, fg_color=CARD_HI)
+            playback, from_=0, to=1, number_of_steps=1000, height=14,
+            progress_color=ACCENT, button_color="#FFFFFF",
+            button_hover_color="#FFFFFF", fg_color=TRACK,
+            border_width=0)
         self.scrub.set(0)
-        self.scrub.grid(row=0, column=3, sticky="ew")
+        self.scrub.grid(row=1, column=3, sticky="ew")
         self.scrub.bind("<ButtonPress-1>", self._begin_scrub)
         self.scrub.bind("<ButtonRelease-1>", self._end_scrub)
         self.time_label = ctk.CTkLabel(
-            transport, text="0:00 / 0:00", text_color=MUTED, width=90,
-            font=ctk.CTkFont(size=12))
-        self.time_label.grid(row=0, column=4, padx=(12, 0))
+            playback, text="0:00 / 0:00", text_color=MUTED, width=86,
+            font=self.font(12))
+        self.time_label.grid(row=1, column=4, padx=(14, 24))
 
-        controls = ctk.CTkFrame(self, fg_color="transparent")
-        controls.grid(row=4, column=0, sticky="ew", padx=28, pady=(0, 8))
-        controls.grid_columnconfigure(2, weight=1)
+        # ---- voice card + speed card ----
+        settings = ctk.CTkFrame(self, fg_color="transparent")
+        settings.grid(row=3, column=0, sticky="ew", padx=32, pady=(0, 20))
+        settings.grid_columnconfigure((0, 1), weight=1, uniform="settings")
 
+        voice_card = self._card(settings)
+        voice_card.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
+        ctk.CTkLabel(voice_card, text="VOICE", text_color=PLACEHOLDER,
+                     font=self.font(11)).pack(anchor="w", padx=24, pady=(18, 6))
+        voice_row = ctk.CTkFrame(voice_card, fg_color=PANEL, corner_radius=18,
+                                 border_width=1, border_color=BORDER, height=48)
+        voice_row.pack(fill="x", padx=24, pady=(0, 20))
+        ctk.CTkLabel(voice_row, text="♡", text_color=ACCENT,
+                     font=self.font(16)).pack(side="left", padx=(16, 2))
         self.voice_menu = ctk.CTkOptionMenu(
-            controls, values=list(VOICES.keys()), width=210, height=34,
-            corner_radius=10, fg_color=CARD, button_color=CARD_HI,
-            button_hover_color=ACCENT, text_color=TEXT,
+            voice_row, values=list(VOICES.keys()), height=44,
+            corner_radius=18, fg_color=PANEL, button_color=PANEL,
+            button_hover_color=MINT_TINT, text_color=TEXT,
             dropdown_fg_color=CARD, dropdown_text_color=TEXT,
-            dropdown_hover_color=CARD_HI, font=ctk.CTkFont(size=13))
-        self.voice_menu.grid(row=0, column=0, sticky="w")
+            dropdown_hover_color=MINT_TINT, font=self.font(14),
+            dynamic_resizing=False)
+        self.voice_menu.pack(side="left", fill="x", expand=True,
+                             padx=(0, 4), pady=2)
 
-        speed_wrap = ctk.CTkFrame(controls, fg_color="transparent")
-        speed_wrap.grid(row=0, column=1, sticky="w", padx=(18, 0))
-        self.speed_label = ctk.CTkLabel(speed_wrap, text="speed 1.0×",
-                                        text_color=MUTED, font=ctk.CTkFont(size=12))
-        self.speed_label.pack(anchor="w")
+        speed_card = self._card(settings)
+        speed_card.grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+        ctk.CTkLabel(speed_card, text="SPEED", text_color=PLACEHOLDER,
+                     font=self.font(11)).pack(anchor="w", padx=24, pady=(18, 0))
+        self.speed_label = ctk.CTkLabel(speed_card, text="1.0×",
+                                        text_color=TEXT, font=self.font(24))
+        self.speed_label.pack(anchor="w", padx=24)
         self.speed = ctk.CTkSlider(
-            speed_wrap, from_=0.6, to=1.6, number_of_steps=20, width=170,
-            progress_color=ACCENT, button_color=ACCENT2,
-            button_hover_color=ACCENT2, fg_color=CARD_HI,
-            command=lambda v: self.speed_label.configure(text=f"speed {v:.1f}×"))
+            speed_card, from_=0.6, to=1.6, number_of_steps=20, height=14,
+            progress_color=ACCENT, button_color="#FFFFFF",
+            button_hover_color="#FFFFFF", fg_color=TRACK,
+            command=lambda v: self.speed_label.configure(text=f"{v:.1f}×"))
         self.speed.set(1.0)
-        self.speed.pack()
+        self.speed.pack(fill="x", padx=24, pady=(6, 22))
 
-        buttons = ctk.CTkFrame(self, fg_color="transparent")
-        buttons.grid(row=5, column=0, sticky="ew", padx=28, pady=(4, 24))
-        buttons.grid_columnconfigure(0, weight=1)
+        # ---- action row: Save · Stop · Paste · Blurt ----
+        actions = ctk.CTkFrame(self, fg_color="transparent")
+        actions.grid(row=4, column=0, sticky="ew", padx=32, pady=(0, 28))
+        actions.grid_columnconfigure(2, weight=1)
 
-        left = ctk.CTkFrame(buttons, fg_color="transparent")
-        left.grid(row=0, column=0, sticky="w")
-        self.save_btn = ctk.CTkButton(
-            left, text="Save WAV…", width=110, height=40, corner_radius=12,
-            fg_color=CARD, hover_color=CARD_HI, text_color=MUTED,
-            font=ctk.CTkFont(size=13), command=self.save_wav)
-        self.save_btn.pack(side="left")
+        self.save_btn = self._secondary_btn(actions, "Save WAV…", self.save_wav)
+        self.save_btn.grid(row=0, column=0, padx=(0, 16))
         self.stop_btn = ctk.CTkButton(
-            left, text="Stop", width=80, height=40, corner_radius=12,
-            fg_color=DANGER, hover_color=DANGER2, text_color="#e8a0b4",
-            font=ctk.CTkFont(size=13), command=self.stop)
-        self.stop_btn.pack(side="left", padx=(10, 0))
-
-        right = ctk.CTkFrame(buttons, fg_color="transparent")
-        right.grid(row=0, column=1, sticky="e")
-        self.paste_btn = ctk.CTkButton(
-            right, text="Paste & Blurt", width=130, height=40, corner_radius=12,
-            fg_color=CARD_HI, hover_color="#242c40", text_color=TEXT,
-            font=ctk.CTkFont(size=14), command=self.paste_and_blurt)
-        self.paste_btn.pack(side="left", padx=(0, 10))
+            actions, text="Stop", width=90, height=44, corner_radius=18,
+            fg_color=STOP_BG, hover_color="#FFE4E0", text_color=STOP_TEXT,
+            border_width=1, border_color=STOP_BORDER,
+            font=self.font(13), command=self.stop)
+        self.stop_btn.grid(row=0, column=1)
+        self.paste_btn = self._secondary_btn(actions, "Paste & Blurt",
+                                             self.paste_and_blurt, width=130)
+        self.paste_btn.grid(row=0, column=3, padx=(0, 16))
         self.blurt_btn = ctk.CTkButton(
-            right, text="Blurt  ⌘⏎", width=150, height=40, corner_radius=12,
-            fg_color=ACCENT, hover_color=ACCENT2, text_color="#ffffff",
-            font=ctk.CTkFont(size=15, weight="bold"), command=self.blurt)
-        self.blurt_btn.pack(side="left")
+            actions, text="Blurt  ⌘⏎", width=160, height=48, corner_radius=18,
+            fg_color=ACCENT, hover_color=ACCENT_HOV, text_color="#FFFFFF",
+            font=self.font(15), command=self.blurt)
+        self.blurt_btn.grid(row=0, column=4)
 
     def _bind_keys(self):
         self.bind_all("<Command-Return>", lambda e: (self.blurt(), "break")[1])
@@ -444,19 +522,20 @@ class BlurtApp(ctk.CTk):
     def _clear_placeholder(self, _event=None):
         if self._placeholder:
             self.textbox.delete("1.0", "end")
+            self.textbox.configure(text_color=TEXT)
             self._placeholder = False
 
-    def set_status(self, text, color=MUTED):
-        self._status_q.put((text, color))
+    def set_status(self, text, kind="muted"):
+        self._status_q.put((text, kind))
 
     # ---------- engine ----------
     def _load_model(self):
         try:
             from kokoro_onnx import Kokoro
             self.kokoro = Kokoro(MODEL_PATH, VOICES_PATH)
-            self.set_status("ready", "#7ee0a3")
+            self.set_status("Ready", "ok")
         except Exception as exc:  # surface, never crash
-            self.set_status(f"engine failed to load: {exc}", "#e08a8a")
+            self.set_status(f"Engine failed to load: {exc}", "err")
 
     def _current_voice(self):
         vid = VOICES[self.voice_menu.get()]
@@ -473,7 +552,7 @@ class BlurtApp(ctk.CTk):
         try:
             clip = self.clipboard_get()
         except tk.TclError:
-            self.set_status("clipboard is empty", "#e0c07e")
+            self.set_status("Clipboard is empty", "warn")
             return
         self._clear_placeholder()
         self.textbox.delete("1.0", "end")
@@ -483,10 +562,10 @@ class BlurtApp(ctk.CTk):
     def blurt(self):
         text = self._get_text()
         if not text:
-            self.set_status("nothing to say — paste some text first", "#e0c07e")
+            self.set_status("Paste some text first", "warn")
             return
         if self.kokoro is None:
-            self.set_status("still warming up — one sec…", "#e0c07e")
+            self.set_status("Still warming up — one sec…", "warn")
             return
         self.generation += 1
         gen = self.generation
@@ -505,7 +584,7 @@ class BlurtApp(ctk.CTk):
                 if gen != self.generation:
                     return
                 self.set_status(
-                    f"generating…  {i + 1}/{len(chunks)}", ACCENT2)
+                    f"Generating  {i + 1} / {len(chunks)}", "busy")
                 samples, sr = self.kokoro.create(
                     chunk, voice=voice, speed=speed, lang=lang)
                 if gen != self.generation:
@@ -516,9 +595,9 @@ class BlurtApp(ctk.CTk):
                 self._progress_q.put((i + 1) / len(chunks))
             if gen == self.generation:
                 self.player.mark_done()
-                self.set_status("speaking", "#7ee0a3")
+                self.set_status("Speaking", "ok")
         except Exception as exc:
-            self.set_status(f"error: {exc}", "#e08a8a")
+            self.set_status(f"Error: {exc}", "err")
         finally:
             self._progress_q.put(None)
 
@@ -552,15 +631,15 @@ class BlurtApp(ctk.CTk):
         self.player.close()
         self._announced_done = True
         self._progress_q.put(None)
-        self.set_status("stopped", MUTED)
+        self.set_status("Stopped", "muted")
 
     def save_wav(self):
         text = self._get_text()
         if not text:
-            self.set_status("nothing to save — paste some text first", "#e0c07e")
+            self.set_status("Paste some text first", "warn")
             return
         if self.kokoro is None:
-            self.set_status("still warming up — one sec…", "#e0c07e")
+            self.set_status("Still warming up — one sec…", "warn")
             return
         path = filedialog.asksaveasfilename(
             defaultextension=".wav", initialfile="blurt.wav",
@@ -572,24 +651,23 @@ class BlurtApp(ctk.CTk):
 
         def worker():
             try:
-                import numpy as np
                 import soundfile as sf
-                self.set_status("rendering to file…", ACCENT2)
+                self.set_status("Rendering to file…", "busy")
                 parts, sr = [], 24000
                 for chunk in split_chunks(text):
                     samples, sr = self.kokoro.create(
                         chunk, voice=voice, speed=speed, lang=lang)
                     parts.append(samples)
                 sf.write(path, np.concatenate(parts), sr)
-                self.set_status(f"saved  {os.path.basename(path)}", "#7ee0a3")
+                self.set_status(f"Saved  {os.path.basename(path)}", "ok")
             except Exception as exc:
-                self.set_status(f"error: {exc}", "#e08a8a")
+                self.set_status(f"Error: {exc}", "err")
 
         threading.Thread(target=worker, daemon=True).start()
 
 
 if __name__ == "__main__":
-    ctk.set_appearance_mode("dark")
+    ctk.set_appearance_mode("light")
     app = BlurtApp()
     app.mainloop()
 PYEOF
@@ -606,17 +684,18 @@ SIZE = 1024
 img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
 
 # vertical gradient tile, masked to a rounded square (Big Sur style margins)
-top, bottom = (124, 92, 255), (219, 39, 119)
+top, bottom = (111, 217, 175), (70, 185, 136)
 grad = Image.new("RGB", (1, SIZE))
 for y in range(SIZE):
     t = y / (SIZE - 1)
     grad.putpixel((0, y), tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)))
 grad = grad.resize((SIZE, SIZE))
 
-margin, radius = 90, 210
+# full-bleed: the mint gradient stretches to the icon's edges
+radius = 228
 mask = Image.new("L", (SIZE, SIZE), 0)
 ImageDraw.Draw(mask).rounded_rectangle(
-    (margin, margin, SIZE - margin, SIZE - margin), radius=radius, fill=255)
+    (0, 0, SIZE, SIZE), radius=radius, fill=255)
 img.paste(grad, (0, 0), mask)
 
 # waveform bars
@@ -626,8 +705,9 @@ bar_w, gap = 74, 44
 total = len(heights) * bar_w + (len(heights) - 1) * gap
 x = (SIZE - total) // 2
 cy = SIZE // 2
+inner = 180  # keeps the bars comfortably inside the full-bleed square
 for h in heights:
-    half = int(h * (SIZE - 2 * margin) / 2)
+    half = int(h * (SIZE - 2 * inner) / 2)
     draw.rounded_rectangle((x, cy - half, x + bar_w, cy + half),
                            radius=bar_w // 2, fill=(255, 255, 255, 235))
     x += bar_w + gap
