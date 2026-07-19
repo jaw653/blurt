@@ -376,6 +376,16 @@ class BlurtApp(ctk.CTk):
         # ---- header: logo left, status pill right ----
         header = ctk.CTkFrame(self, fg_color="transparent")
         header.grid(row=0, column=0, sticky="ew", padx=32, pady=(26, 16))
+        try:
+            from PIL import Image as PILImage
+            _m = PILImage.open(
+                os.path.join(APP_HOME, "mascot.png")).convert("RGBA")
+            self._mascot = ctk.CTkImage(
+                light_image=_m, size=(40, int(40 * _m.height / _m.width)))
+            ctk.CTkLabel(header, image=self._mascot, text="").pack(
+                side="left", padx=(0, 12))
+        except Exception:
+            pass  # mascot is decorative — never block launch on it
         ctk.CTkLabel(header, text="Blurt", text_color=TEXT,
                      font=self.font(26, bold=True)).pack(side="left")
         ctk.CTkLabel(header, text="   paste it · hear it", text_color=PLACEHOLDER,
@@ -673,17 +683,235 @@ if __name__ == "__main__":
 PYEOF
 ok "GUI installed"
 
-# ----- 5. App icon ----------------------------------------------------------
+# ----- 5. Blurt the mascot --------------------------------------------------
+step "Installing Blurt the mascot"
+"$VENV/bin/python" - "$APP_HOME/mascot.png" <<'MASCOTEOF'
+import base64, sys
+B64 = """
+iVBORw0KGgoAAAANSUhEUgAAATUAAAFYCAMAAAAFq5uyAAACQFBMVEVNt5gAAAAIRjUMZ1ADJCQm
+l3sEOCsKWUUMc1tMqY0Oe2MWhWs1pIcBGRUsiHApnIFVm4MAJhcCHSGS2LZqxahjuptVhnMGUT0s
+emUvWExYvaBjhncAAwFQlX1lu6Ick3coaFZjpI1PeGxYwqRwmImnxrvk5+hGWFBlwJ0pcl2a48Sz
+y8OKo5owTERlenInRjrN2NOy1cjH5Npui4EAMhxLY1uFm5I8sJF507Wk5MqXtaunt7FSamKWqqMX
+TUCa3cGW4b3Gy8zc4uPw9fZbwJ6jq6qg3LwroH6VxrQiPDMenYAybmHg4N7b3+ODi4yu8tlBR0Vb
+j4BFcF8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACFlFoaAAAAwHRS
+TlP/AP//////////////////////////////////////////////////////////////////////
+/////////////////////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB1CNObAAAqoklEQVR42u2diWLayLKGZQmtgIQwILEaY2cS
+kjiOYzuTxFnmzMw5s5y7v//D3N67WgtIIAHGrsliJxMjPv/VXV1dXa2dHKiNh8O5tKEw/ieGbQ+H
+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
+DxzKidsokYspAAAAAElFTkSuQmCC
+"""
+open(sys.argv[1], "wb").write(base64.b64decode(B64))
+MASCOTEOF
+ok "Mascot installed"
+
+# ----- 6. App icon ----------------------------------------------------------
 step "Generating the app icon"
 ICON_DIR="$(mktemp -d)"
-"$VENV/bin/python" - "$ICON_DIR/blurt_1024.png" <<'ICONEOF'
+"$VENV/bin/python" - "$ICON_DIR/blurt_1024.png" "$APP_HOME/mascot.png" <<'ICONEOF'
 import sys
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 SIZE = 1024
+out, mascot_path = sys.argv[1], sys.argv[2]
 img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
 
-# vertical gradient tile, masked to a rounded square (Big Sur style margins)
+# vertical mint gradient, full-bleed to the icon's edges
 top, bottom = (111, 217, 175), (70, 185, 136)
 grad = Image.new("RGB", (1, SIZE))
 for y in range(SIZE):
@@ -691,28 +919,25 @@ for y in range(SIZE):
     grad.putpixel((0, y), tuple(int(a + (b - a) * t) for a, b in zip(top, bottom)))
 grad = grad.resize((SIZE, SIZE))
 
-# full-bleed: the mint gradient stretches to the icon's edges
 radius = 228
 mask = Image.new("L", (SIZE, SIZE), 0)
 ImageDraw.Draw(mask).rounded_rectangle(
     (0, 0, SIZE, SIZE), radius=radius, fill=255)
 img.paste(grad, (0, 0), mask)
 
-# waveform bars
-draw = ImageDraw.Draw(img)
-heights = [0.26, 0.46, 0.68, 0.46, 0.26]
-bar_w, gap = 74, 44
-total = len(heights) * bar_w + (len(heights) - 1) * gap
-x = (SIZE - total) // 2
-cy = SIZE // 2
-inner = 180  # keeps the bars comfortably inside the full-bleed square
-for h in heights:
-    half = int(h * (SIZE - 2 * inner) / 2)
-    draw.rounded_rectangle((x, cy - half, x + bar_w, cy + half),
-                           radius=bar_w // 2, fill=(255, 255, 255, 235))
-    x += bar_w + gap
+# soft halo so Blurt (the mascot) pops off the mint
+halo = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+ImageDraw.Draw(halo).ellipse((212, 232, 812, 832), fill=(255, 255, 255, 80))
+halo = halo.filter(ImageFilter.GaussianBlur(70))
+img = Image.alpha_composite(img, halo)
 
-img.save(sys.argv[1])
+# integer nearest-neighbor scale keeps the pixel art crisp
+mascot = Image.open(mascot_path).convert("RGBA")
+scale = 2
+m = mascot.resize((mascot.width * scale, mascot.height * scale), Image.NEAREST)
+img.alpha_composite(m, ((SIZE - m.width) // 2, (SIZE - m.height) // 2 + 24))
+
+img.save(out)
 ICONEOF
 
 ICONSET="$ICON_DIR/Blurt.iconset"
@@ -725,7 +950,7 @@ done
 iconutil -c icns "$ICONSET" -o "$ICON_DIR/Blurt.icns"
 ok "Icon rendered"
 
-# ----- 6. App bundle --------------------------------------------------------
+# ----- 7. App bundle --------------------------------------------------------
 step "Registering Blurt.app in ~/Applications"
 rm -rf "$APP_BUNDLE"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
@@ -778,7 +1003,7 @@ chmod +x "$APP_BUNDLE/Contents/MacOS/Blurt"
 xattr -dr com.apple.quarantine "$APP_BUNDLE" 2>/dev/null || true
 ok "Blurt.app created"
 
-# ----- 7. Smoke test --------------------------------------------------------
+# ----- 8. Smoke test --------------------------------------------------------
 step "Testing the whole pipeline (loading model + speaking)"
 SMOKE_WAV="$(mktemp -t blurt_smoke).wav"
 "$VENV/bin/python" - "$MODELS" "$SMOKE_WAV" <<'SMOKE'
